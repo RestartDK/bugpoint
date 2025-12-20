@@ -7,7 +7,7 @@ const MCP_CONFIG_SNIPPET = `{
 			"type": "sse",
 			"url": "https://mcp.bugpoint.danielkumlin.com/sse",
 			"headers": {
-				"X-BugPoint-LLM-API-Key": "<your-llm-key>"
+				"X-BugPoint-LLM-API-Key": "YOUR_LLM_API_KEY"
 			}
 		}
   }
@@ -95,8 +95,7 @@ export function SetupScreen() {
           </div>
           
           <p className="text-xs text-muted-foreground">
-            Replace <code className="bg-muted px-1 py-0.5 rounded">YOUR_BUGPOINT_MCP_SSE_URL</code> with your BugPoint server URL 
-            and <code className="bg-muted px-1 py-0.5 rounded">YOUR_LLM_API_KEY</code> with your LLM API key.
+            Replace <code className="bg-muted px-1 py-0.5 rounded">YOUR_LLM_API_KEY</code> with your LLM API key.
           </p>
         </div>
 
