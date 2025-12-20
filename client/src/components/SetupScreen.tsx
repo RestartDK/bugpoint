@@ -5,7 +5,7 @@ const MCP_CONFIG_SNIPPET = `{
   "mcpServers": {
 		"bugpoint": {
 			"type": "sse",
-			"url": "http://localhost:8000/sse",
+			"url": "https://mcp.bugpoint.danielkumlin.com/sse",
 			"headers": {
 				"X-BugPoint-LLM-API-Key": "<your-llm-key>"
 			}
