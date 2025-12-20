@@ -32,6 +32,10 @@ import asyncio
 from . import mcp_routes
 from pydantic_ai import Agent
 import requests
+from google import genai
+
+# Default Gemini model
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 
 def render_generated_test_case_to_python(
@@ -582,10 +586,13 @@ def run_generated_test_through_tracer_and_analyze(
     
     # Generate final analysis from all attempts
     print(f"[orchestrator] Generating final analysis from {len(attempts_history)} attempts...", file=sys.stderr)
+    # Get API key from agent
+    api_key = getattr(agent, '_api_key', None)
     final_analysis_text = generate_final_analysis_from_attempts(
         attempts=attempts_history,
         test_case=test_case,
         task_description=task_description,
+        api_key=api_key,
     )
 
     # Prepare final results based on the last attempt (or successful one)
@@ -866,22 +873,23 @@ def generate_final_analysis_from_attempts(
     attempts: List[ExecutionAttempt],
     test_case: GeneratedTestCase,
     task_description: str,
+    api_key: str | None = None,
 ) -> str:
     """
-    Generate final analysis from execution attempts using direct Groq API calls.
+    Generate final analysis from execution attempts using Gemini API.
     
     Args:
         attempts: List of execution attempts with command, stdout, stderr, returncode
         test_case: The test case that was executed
         task_description: Task description for context
+        api_key: Required API key for LLM calls.
         
     Returns:
-        Final analysis text from Groq API
+        Final analysis text from Gemini API
     """
-    api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        print("[orchestrator] ERROR: GROQ_API_KEY not set, cannot generate final analysis", file=sys.stderr)
-        return "[Final Analysis]\nError: GROQ_API_KEY environment variable not set."
+        print("[orchestrator] ERROR: api_key not provided, cannot generate final analysis", file=sys.stderr)
+        return "[Final Analysis]\nError: API key not provided."
     
     # Build summary of attempts
     attempts_summary = []
@@ -960,44 +968,18 @@ CRITICAL OUTPUT FORMAT REQUIREMENTS:
 - Keep it concise but comprehensive.
 """
     
-    groq_base_url = os.getenv("GROQ_API_BASE_URL")
-    if not groq_base_url:
-        raise RuntimeError(
-            "GROQ_API_BASE_URL must be set to call the Groq chat completions API"
-        )
-    url = f"{groq_base_url.rstrip('/')}/openai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-    data = {
-        "model": "openai/gpt-oss-120b",
-        "messages": [
-            {"role": "user", "content": prompt}
-        ],
-        "temperature": 0.7,
-        "max_completion_tokens": 2048,
-        "top_p": 1.0,
-        "stream": False,
-    }
-    
     try:
-        print(f"[orchestrator] Calling Groq API for final analysis (test: {test_case.name})...", file=sys.stderr)
-        response = requests.post(url, headers=headers, json=data, timeout=30.0)
-        response.raise_for_status()
-        result = response.json()
-        text = result["choices"][0]["message"]["content"]
+        print(f"[orchestrator] Calling Gemini API for final analysis (test: {test_case.name})...", file=sys.stderr)
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(model=DEFAULT_GEMINI_MODEL, contents=prompt)
+        text = response.text
         print(f"[orchestrator] Generated final analysis ({len(text)} chars)", file=sys.stderr)
         return text
     except Exception as e:
         error_type = type(e).__name__
         error_msg = str(e)
-        print(f"[groq_error] Function: generate_final_analysis_from_attempts, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
-        if hasattr(e, 'status_code'):
-            print(f"[groq_error] HTTP Status: {e.status_code}", file=sys.stderr)
-        if hasattr(e, 'response'):
-            print(f"[groq_error] Response: {e.response}", file=sys.stderr)
-        print(f"[groq_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
+        print(f"[gemini_error] Function: generate_final_analysis_from_attempts, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
+        print(f"[gemini_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
         return f"[Final Analysis]\nError generating analysis: {error_msg}\n\nPlease review the execution attempts manually."
 
 
@@ -1141,13 +1123,13 @@ def generate_fix_instructions(
         task_description=task_description,
     )
     try:
-        # Log Groq call location for debugging tool_use_failed errors
+        # Log Gemini call location for debugging
         stack = inspect.stack()
         caller_frame = stack[0]  # Current frame (this logging line)
         # Get the actual line number where run_sync is called (next line)
         call_line = caller_frame.lineno + 1
         caller_info = f"File: {__file__}, Line: {call_line}, Function: {caller_frame.function}, Output Type: unstructured (text only)"
-        print(f"[groq_call] {caller_info}", file=sys.stderr)
+        print(f"[gemini_call] {caller_info}", file=sys.stderr)
         run_result = agent.run_sync(prompt)  # Text output, not structured
         instructions = run_result.output
         print(f"[orchestrator] Generated fix instructions ({len(instructions)} chars)", file=sys.stderr)
@@ -1155,12 +1137,12 @@ def generate_fix_instructions(
     except Exception as e:
         error_type = type(e).__name__
         error_msg = str(e)
-        print(f"[groq_error] Function: generate_fix_instructions, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
+        print(f"[gemini_error] Function: generate_fix_instructions, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
         if hasattr(e, 'status_code'):
-            print(f"[groq_error] HTTP Status: {e.status_code}", file=sys.stderr)
+            print(f"[gemini_error] HTTP Status: {e.status_code}", file=sys.stderr)
         if hasattr(e, 'response'):
-            print(f"[groq_error] Response: {e.response}", file=sys.stderr)
-        print(f"[groq_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
+            print(f"[gemini_error] Response: {e.response}", file=sys.stderr)
+        print(f"[gemini_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
         # Return fallback instructions
         return f"[Fix Instructions]\nError generating instructions: {error_msg}\n\nPlease review the test results manually."
 

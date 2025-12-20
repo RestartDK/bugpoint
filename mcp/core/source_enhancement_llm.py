@@ -154,18 +154,18 @@ def enhance_source_code(
             # Get the actual line number where run_sync is called (next line)
             call_line = caller_frame.lineno + 1
             caller_info = f"File: {__file__}, Line: {call_line}, Function: {caller_frame.function}, Output Type: structured (EnhancedSource), File: {file_path}"
-            print(f"[groq_call] {caller_info}", file=sys.stderr)
+            print(f"[gemini_call] {caller_info}", file=sys.stderr)
             run_result = agent.run_sync(prompt, output_type=EnhancedSource)
             enhanced_sources.append(run_result.output)
         except Exception as e:
             error_type = type(e).__name__
             error_msg = str(e)
-            print(f"[groq_error] Function: enhance_source_code, File: {file_path}, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
+            print(f"[gemini_error] Function: enhance_source_code, File: {file_path}, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
             if hasattr(e, 'status_code'):
-                print(f"[groq_error] HTTP Status: {e.status_code}", file=sys.stderr)
+                print(f"[gemini_error] HTTP Status: {e.status_code}", file=sys.stderr)
             if hasattr(e, 'response'):
-                print(f"[groq_error] Response: {e.response}", file=sys.stderr)
-            print(f"[groq_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
+                print(f"[gemini_error] Response: {e.response}", file=sys.stderr)
+            print(f"[gemini_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
             # If enhancement fails, return original code with error note
             enhanced_sources.append(
                 EnhancedSource(

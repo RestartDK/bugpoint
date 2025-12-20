@@ -28,7 +28,7 @@ class DebuggerPayload(TypedDict, total=False):
     final_analysis: str
 
 
-def execute_test_cases(data: dict[str, Any]) -> DebuggerPayload:
+def execute_test_cases(data: dict[str, Any], api_key: str | None = None) -> DebuggerPayload:
     """
     Execute LLM-generated tests through the tracer and return debugger payload.
 
@@ -38,6 +38,7 @@ def execute_test_cases(data: dict[str, Any]) -> DebuggerPayload:
             - sources: optional list of {"file_path", "code"} dicts.
             - blocks: optional list of {"block_id", "file_path", "start_line", "end_line"} dicts.
             - execute_all_tests: optional bool to execute all tests and generate instruction file (default: False).
+        api_key: Required API key for LLM calls.
     """
     print("[test_cases] ===== Starting test case execution workflow =====", file=sys.stderr)
     print(
@@ -86,8 +87,11 @@ def execute_test_cases(data: dict[str, Any]) -> DebuggerPayload:
     execute_all_tests = data.get("execute_all_tests", False)
     print(f"[test_cases] execute_all_tests={execute_all_tests}", file=sys.stderr)
     
+    if not api_key:
+        raise ValueError("api_key is required for execute_test_cases")
+    
     print("[test_cases] Initializing LlmDebugAgent...", file=sys.stderr)
-    agent = LlmDebugAgent()
+    agent = LlmDebugAgent(api_key=api_key)
     print("[test_cases] Calling run_generated_test_through_tracer_and_analyze...", file=sys.stderr)
     run_result = run_generated_test_through_tracer_and_analyze(
         agent=agent,

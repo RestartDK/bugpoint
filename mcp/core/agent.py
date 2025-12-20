@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 
-import os
 from typing import Dict, List, Optional, Sequence
 
 from pydantic_ai import Agent as PydanticAgent
-from pydantic_ai.models.groq import GroqModel
+from pydantic_ai.models.google import GoogleModel
+from pydantic_ai.providers.google import GoogleProvider
 
 from .debug_analysis_llm import (
     BlockInfo,
@@ -29,20 +29,34 @@ class LlmDebugAgent:
     def __init__(
         self,
         *,
-        model_name: str = "openai/gpt-oss-120b",
+        model_name: str = "gemini-2.5-flash",
+        api_key: str | None = None,
         agent: PydanticAgent | None = None,
     ):
         """
         Args:
-            model_name: Model to target (defaults to Groq-hosted model).
+            model_name: Model to target (defaults to Gemini 2.5 Flash).
+            api_key: Required API key for LLM calls. Must be provided.
             agent: Optional fully constructed pydantic-ai Agent (primarily for tests).
         """
 
         if agent:
             self._agent = agent
+            # Try to extract api_key from the provided agent if possible
+            self._api_key = None
+            try:
+                if hasattr(agent, 'model') and hasattr(agent.model, 'api_key'):
+                    self._api_key = agent.model.api_key
+            except Exception:
+                pass
             return
 
-        model = GroqModel(model_name)
+        if not api_key:
+            raise ValueError("api_key is required for LlmDebugAgent")
+
+        self._api_key = api_key
+        provider = GoogleProvider(api_key=api_key)
+        model = GoogleModel(model_name, provider=provider)
         self._agent = PydanticAgent(model, retries=4)
 
     @property
