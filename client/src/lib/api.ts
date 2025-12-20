@@ -52,25 +52,42 @@ const normalizeBaseUrl = (url: string | undefined): string => {
 
 const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
-const buildUrl = (path: string): string => {
+const buildUrl = (path: string, session?: string): string => {
   if (path.startsWith('http://') || path.startsWith('https://')) {
     return path;
   }
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  return `${API_BASE_URL}${normalizedPath}`;
+  let url = `${API_BASE_URL}${normalizedPath}`;
+  
+  // Append session parameter if provided
+  if (session) {
+    const separator = url.includes('?') ? '&' : '?';
+    url = `${url}${separator}session=${encodeURIComponent(session)}`;
+  }
+  
+  return url;
 };
+
+/**
+ * Get the session ID from the current URL.
+ */
+export function getSessionFromUrl(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('session');
+}
 
 async function request<TResponse>(
   path: string,
   options: RequestInit = {},
+  session?: string,
 ): Promise<TResponse> {
   const headers = new Headers(options.headers);
   if (!(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
 
-  const url = buildUrl(path);
-  console.log('[API] Making request to:', url);
+  const url = buildUrl(path, session);
+  console.log('[API] Making request to:', url, 'session:', session);
 
   try {
     const response = await fetch(url, {
@@ -171,9 +188,11 @@ function transformApiResponseToReactFlow(
   };
 }
 
-export const fetchControlFlow = async (): Promise<ControlFlowResponse> => {
+export const fetchControlFlow = async (session?: string): Promise<ControlFlowResponse> => {
   const apiResponse = await request<ApiControlFlowResponse>(
     '/get_control_flow_diagram',
+    {},
+    session,
   );
   console.log('[API] Raw API response:', apiResponse);
   const transformed = transformApiResponseToReactFlow(apiResponse);
@@ -254,10 +273,15 @@ export function extractSourcesFromNodes(
 
 export const executeTestCases = (
   body: ExecuteTestCasesRequest,
+  session?: string,
 ): Promise<DebuggerPayload> =>
-  request<DebuggerPayload>('/execute_test_cases', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
+  request<DebuggerPayload>(
+    '/execute_test_cases',
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+    session,
+  );
 
 export { API_BASE_URL };

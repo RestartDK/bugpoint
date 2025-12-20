@@ -139,7 +139,7 @@ def generate_test_code_only(
         # Get the actual line number where run_sync is called (next line)
         call_line = caller_frame.lineno + 1
         caller_info = f"File: {__file__}, Line: {call_line}, Function: {caller_frame.function}, Output Type: unstructured (text only)"
-        print(f"[groq_call] {caller_info}", file=sys.stderr)
+        print(f"[gemini_call] {caller_info}", file=sys.stderr)
         run_result = agent.run_sync(prompt)  # No output_type - just text generation
         test_code = run_result.output
         
@@ -150,12 +150,12 @@ def generate_test_code_only(
     except Exception as e:
         error_type = type(e).__name__
         error_msg = str(e)
-        print(f"[groq_error] Function: generate_test_code_only, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
+        print(f"[gemini_error] Function: generate_test_code_only, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
         if hasattr(e, 'status_code'):
-            print(f"[groq_error] HTTP Status: {e.status_code}", file=sys.stderr)
+            print(f"[gemini_error] HTTP Status: {e.status_code}", file=sys.stderr)
         if hasattr(e, 'response'):
-            print(f"[groq_error] Response: {e.response}", file=sys.stderr)
-        print(f"[groq_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
+            print(f"[gemini_error] Response: {e.response}", file=sys.stderr)
+        print(f"[gemini_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
         raise  # Re-raise after logging
 
 
@@ -249,7 +249,7 @@ def extract_test_metadata(
         # Get the actual line number where run_sync is called (next line)
         call_line = caller_frame.lineno + 1
         caller_info = f"File: {__file__}, Line: {call_line}, Function: {caller_frame.function}, Output Type: structured (GeneratedTestSuite)"
-        print(f"[groq_call] {caller_info}", file=sys.stderr)
+        print(f"[gemini_call] {caller_info}", file=sys.stderr)
         run_result = agent.run_sync(prompt, output_type=GeneratedTestSuite)
         suite = run_result.output
         
@@ -260,12 +260,12 @@ def extract_test_metadata(
     except Exception as e:
         error_type = type(e).__name__
         error_msg = str(e)
-        print(f"[groq_error] Function: extract_test_metadata, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
+        print(f"[gemini_error] Function: extract_test_metadata, Error Type: {error_type}, Message: {error_msg}", file=sys.stderr)
         if hasattr(e, 'status_code'):
-            print(f"[groq_error] HTTP Status: {e.status_code}", file=sys.stderr)
+            print(f"[gemini_error] HTTP Status: {e.status_code}", file=sys.stderr)
         if hasattr(e, 'response'):
-            print(f"[groq_error] Response: {e.response}", file=sys.stderr)
-        print(f"[groq_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
+            print(f"[gemini_error] Response: {e.response}", file=sys.stderr)
+        print(f"[gemini_error] Traceback:\n{traceback.format_exc()}", file=sys.stderr)
         raise  # Re-raise after logging
 
 

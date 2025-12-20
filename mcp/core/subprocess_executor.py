@@ -145,7 +145,7 @@ def generate_subprocess_command(
             lineno = caller_frame.f_lineno
             func_name = caller_frame.f_code.co_name
             print(
-                f"[groq_call] File: {filename}, Line: {lineno}, Function: {func_name}, "
+                f"[gemini_call] File: {filename}, Line: {lineno}, Function: {func_name}, "
                 f"Output Type: unstructured (text only), Action: generate_subprocess_command",
                 file=sys.stderr,
             )
@@ -195,7 +195,7 @@ def repair_subprocess_command(
             lineno = caller_frame.f_lineno
             func_name = caller_frame.f_code.co_name
             print(
-                f"[groq_call] File: {filename}, Line: {lineno}, Function: {func_name}, "
+                f"[gemini_call] File: {filename}, Line: {lineno}, Function: {func_name}, "
                 f"Output Type: unstructured (text only), Action: repair_subprocess_command, Attempt: {attempt_number}",
                 file=sys.stderr,
             )

@@ -13,7 +13,7 @@ MAX_COLLECTION_ITEMS = 20
 @dataclass(frozen=True)
 class BasicBlock:
     """
-    Minimal BasicBlock representation used by the dummy CFG fixture.
+    Minimal BasicBlock representation used by the CFG tracing system.
     """
 
     block_id: str

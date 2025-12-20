@@ -7,10 +7,13 @@ from datetime import datetime
 import instructor
 import uuid
 import json
-from groq import Groq
+from google import genai
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Default Gemini model
+DEFAULT_MODEL = "gemini-2.5-flash"
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +41,11 @@ class TaskDescription(BaseModel):
     task_description: str = Field(description="A concise 1-2 sentence description of the debugging task or issue to investigate, extracted from the context dump.")
 
 
-def extract_task_description(context_dump: str, model: str = "openai/gpt-oss-120b") -> str:
+def extract_task_description(
+    context_dump: str,
+    model: str = DEFAULT_MODEL,
+    api_key: Optional[str] = None,
+) -> str:
     """
     Extract or generate a task description from a context dump string.
     
@@ -47,17 +54,17 @@ def extract_task_description(context_dump: str, model: str = "openai/gpt-oss-120
     
     Args:
         context_dump: Raw text containing code chunks, explanations, and relationships
-        model: Model to use for extraction (default: "openai/gpt-oss-120b")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
+        api_key: Required API key for LLM calls.
         
     Returns:
         String containing the task description
     """
     logger.info(f"Starting extract_task_description with model {model}")
-    api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        raise ValueError("GROQ_API_KEY environment variable is not set")
+        raise ValueError("api_key is required for extract_task_description")
     
-    client = Groq(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     
     system_prompt = """You are an expert code analyzer that extracts task descriptions from debugging context dumps.
 
@@ -81,15 +88,14 @@ Extract the task description from the explanations and relationships in the cont
 {context_dump}"""
     
     # Wrap client with instructor for structured output
-    instructor_client = instructor.from_groq(client)
+    instructor_client = instructor.from_genai(client=client, mode=instructor.Mode.GENAI_STRUCTURED_OUTPUTS)
     
     try:
-        response = instructor_client.chat.completions.create(
-            model=model,
+        response = instructor_client.messages.create(
             response_model=TaskDescription,
+            model=model,
             messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": system_prompt + "\n\n" + user_prompt}
             ]
         )
         logger.info(f"Successfully extracted task description: {response.task_description[:100]}...")
@@ -100,14 +106,18 @@ Extract the task description from the explanations and relationships in the cont
         return "Investigate generated test failure"
 
 
-def create_code_nodes(context_dump: str, model: str = "openai/gpt-oss-120b") -> CodeNodes:
+def create_code_nodes(
+    context_dump: str,
+    model: str = DEFAULT_MODEL,
+    api_key: Optional[str] = None,
+) -> CodeNodes:
     """
     This function accepts a raw text context dump of code chunks, filenames,
     explanations of intended functionality, and relationships between code chunks.
 
     It returns a list of CodeNode objects, which are created by doing 
     structured output parsing the context dump using instructor wrapped 
-    around a groq client running GPT OSS model.
+    around a Gemini client.
     
     The context dump should contain multiple code chunks in the format:
     - [Code Chunk N] with actual code (5-10 lines)
@@ -118,17 +128,17 @@ def create_code_nodes(context_dump: str, model: str = "openai/gpt-oss-120b") -> 
     
     Args:
         context_dump: Raw text containing code chunks, explanations, and relationships
-        model: Model to use for extraction (default: "openai/gpt-oss-120b", alternative: "gpt-4o-mini")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
+        api_key: Required API key for LLM calls.
         
     Returns:
         CodeNodes object containing a list of CodeNode objects
     """
     logger.info(f"Starting create_code_nodes with model {model}")
-    api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        raise ValueError("GROQ_API_KEY environment variable is not set")
+        raise ValueError("api_key is required for create_code_nodes")
     
-    client = Groq(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     
     system_prompt = """You are an expert code analyzer that extracts structured code node information from context dumps.
 
@@ -157,15 +167,14 @@ The context dump may contain multiple code chunks in sequence. Extract each one 
 {context_dump}"""
     
     # Wrap client with instructor for structured output
-    instructor_client = instructor.from_groq(client)
+    instructor_client = instructor.from_genai(client=client, mode=instructor.Mode.GENAI_STRUCTURED_OUTPUTS)
     
     try:
-        response = instructor_client.chat.completions.create(
-            model=model,
+        response = instructor_client.messages.create(
             response_model=CodeNodes,
+            model=model,
             messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": system_prompt + "\n\n" + user_prompt}
             ]
         )
         logger.info(f"Successfully created {len(response.nodes)} code nodes")
@@ -177,24 +186,27 @@ The context dump may contain multiple code chunks in sequence. Extract each one 
 
 def create_code_nodes_with_retry(
     context_dump: str,
-    model: str = "openai/gpt-oss-120b",
+    model: str = DEFAULT_MODEL,
     max_retries: int = 3,
     initial_delay: float = 1.0,
     backoff_factor: float = 2.0,
-    progress_callback: Optional[Callable[[str, str, float], None]] = None
+    progress_callback: Optional[Callable[[str, str, float], None]] = None,
+    api_key: Optional[str] = None,
 ) -> CodeNodes:
     """
     Wrapper function that calls create_code_nodes with retry logic.
     
     Implements exponential backoff retry strategy for handling transient errors
-    when calling the Groq API.
+    when calling the Gemini API.
     
     Args:
         context_dump: Raw text containing code chunks, explanations, and relationships
-        model: Model to use for extraction (default: "openai/gpt-oss-120b", alternative: "gpt-4o-mini")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
         max_retries: Maximum number of retry attempts (default: 3)
         initial_delay: Initial delay in seconds before first retry (default: 1.0)
         backoff_factor: Multiplier for delay between retries (default: 2.0)
+        progress_callback: Optional callback for progress updates
+        api_key: Required API key for LLM calls.
         
     Returns:
         CodeNodes object containing a list of CodeNode objects
@@ -217,7 +229,7 @@ def create_code_nodes_with_retry(
             if progress_callback:
                 progress_callback("creating_nodes", f"Creating code nodes (attempt {attempt + 1}/{max_retries})...", 0.1 + (attempt * 0.1))
             logger.info(f"Attempting to create code nodes with model {model} (attempt {attempt + 1}/{max_retries})")
-            result = create_code_nodes(context_dump, model=model)
+            result = create_code_nodes(context_dump, model=model, api_key=api_key)
             attempt_elapsed = time.time() - attempt_start
             logger.info(
                 "create_code_nodes attempt %d succeeded in %.2fs with %d nodes",
@@ -267,7 +279,8 @@ def create_code_nodes_with_retry(
 def create_edges_for_node(
     focus_node: CodeNode,
     other_nodes: List[CodeNode],
-    model: str = "openai/gpt-oss-120b"
+    model: str = DEFAULT_MODEL,
+    api_key: Optional[str] = None,
 ) -> List[Edge]:
     """
     Create edges from a focus node to other nodes based on relationships.
@@ -277,19 +290,18 @@ def create_edges_for_node(
     Args:
         focus_node: The node to analyze (full information included)
         other_nodes: List of other nodes to check connections to (ID + explanation only)
-        model: Model to use for extraction (default: "openai/gpt-oss-120b")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
+        api_key: Required API key for LLM calls.
         
     Returns:
         List of Edge objects representing connections from focus_node to other nodes
     """
     logger.info(f"Starting create_edges_for_node for focus node: {focus_node.id} (checking {len(other_nodes)} other nodes)")
     
-    api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        logger.error("GROQ_API_KEY environment variable is not set")
-        raise ValueError("GROQ_API_KEY environment variable is not set")
+        raise ValueError("api_key is required for create_edges_for_node")
     
-    client = Groq(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     
     # Build other nodes context (ID + explanation only)
     other_nodes_context = []
@@ -370,15 +382,14 @@ Example of correct edge format:
 Create edges only where relationships exist. Return an empty list if no relationships are found."""
     
     # Wrap client with instructor for structured output
-    instructor_client = instructor.from_groq(client)
+    instructor_client = instructor.from_genai(client=client, mode=instructor.Mode.GENAI_STRUCTURED_OUTPUTS)
     
     try:
-        response = instructor_client.chat.completions.create(
-            model=model,
+        response = instructor_client.messages.create(
             response_model=EdgesList,
+            model=model,
             messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": system_prompt + "\n\n" + user_prompt}
             ]
         )
         
@@ -400,8 +411,9 @@ Create edges only where relationships exist. Return an empty list if no relation
 
 def create_edges_from_nodes(
     code_nodes: CodeNodes,
-    model: str = "openai/gpt-oss-120b",
-    progress_callback: Optional[Callable[[str, str, float], None]] = None
+    model: str = DEFAULT_MODEL,
+    progress_callback: Optional[Callable[[str, str, float], None]] = None,
+    api_key: Optional[str] = None,
 ) -> List[Edge]:
     """
     Create edges between all code nodes by analyzing each node's relationships.
@@ -411,8 +423,9 @@ def create_edges_from_nodes(
     
     Args:
         code_nodes: CodeNodes object containing list of CodeNode objects
-        model: Model to use for extraction (default: "openai/gpt-oss-120b")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
         progress_callback: Optional callback(stage, message, progress) for progress updates
+        api_key: Required API key for LLM calls.
         
     Returns:
         List of Edge objects representing all connections between nodes
@@ -441,7 +454,7 @@ def create_edges_from_nodes(
             continue
         
         try:
-            edges = create_edges_for_node(focus_node, other_nodes, model=model)
+            edges = create_edges_for_node(focus_node, other_nodes, model=model, api_key=api_key)
             all_edges.extend(edges)
             logger.info(f"Created {len(edges)} edges from node {focus_node.id}")
         except Exception as e:
@@ -457,11 +470,12 @@ def create_edges_from_nodes(
 
 def create_edges_from_nodes_with_retry(
     code_nodes: CodeNodes,
-    model: str = "openai/gpt-oss-120b",
+    model: str = DEFAULT_MODEL,
     max_retries: int = 3,
     initial_delay: float = 1.0,
     backoff_factor: float = 2.0,
-    progress_callback: Optional[Callable[[str, str, float], None]] = None
+    progress_callback: Optional[Callable[[str, str, float], None]] = None,
+    api_key: Optional[str] = None,
 ) -> List[Edge]:
     """
     Wrapper function that calls create_edges_from_nodes with retry logic.
@@ -472,10 +486,12 @@ def create_edges_from_nodes_with_retry(
     
     Args:
         code_nodes: CodeNodes object containing list of CodeNode objects
-        model: Model to use for extraction (default: "openai/gpt-oss-120b")
+        model: Model to use for extraction (default: Gemini 2.5 Flash)
         max_retries: Maximum number of retry attempts (default: 3)
         initial_delay: Initial delay in seconds before first retry (default: 1.0)
         backoff_factor: Multiplier for delay between retries (default: 2.0)
+        progress_callback: Optional callback for progress updates
+        api_key: Required API key for LLM calls.
         
     Returns:
         List of Edge objects representing all connections between nodes
@@ -497,7 +513,7 @@ def create_edges_from_nodes_with_retry(
         attempt_start = time.time()
         try:
             logger.info(f"Attempting to create edges with model {model} (attempt {attempt + 1}/{max_retries})")
-            result = create_edges_from_nodes(code_nodes, model=model, progress_callback=progress_callback)
+            result = create_edges_from_nodes(code_nodes, model=model, progress_callback=progress_callback, api_key=api_key)
             attempt_elapsed = time.time() - attempt_start
             logger.info(
                 "create_edges_from_nodes attempt %d succeeded in %.2fs with %d edges",
@@ -545,7 +561,9 @@ def create_edges_from_nodes_with_retry(
 def generate_code_graph_from_context(
     context_dump: str,
     progress_callback: Optional[Callable[[str, str, float], None]] = None,
-    output_dir: str = "contexts"
+    output_dir: str = "contexts",
+    session_id: Optional[str] = None,
+    api_key: Optional[str] = None,
 ) -> dict:
     """
     Generate code graph (nodes + edges) from context dump.
@@ -553,14 +571,20 @@ def generate_code_graph_from_context(
     Args:
         context_dump: Raw text containing code chunks, explanations, relationships
         progress_callback: Optional callback(stage, message, progress) for progress updates
-        output_dir: Directory to save output file (default: "contexts")
+        output_dir: Base directory to save output file (default: "contexts")
+        session_id: Optional session ID for scoping output to a session subdirectory
+        api_key: Required API key for LLM calls.
         
     Returns:
-        dict with keys: "status", "filename", "nodes_count", "edges_count", "message"
+        dict with keys: "status", "filename", "nodes_count", "edges_count", "message", "session_id"
     """
-    logger.info("Starting generate_code_graph_from_context")
+    logger.info("Starting generate_code_graph_from_context (session_id=%s)", session_id)
     start_time = time.time()
     try:
+        # If session_id is provided, scope output to session subdirectory
+        if session_id:
+            output_dir = os.path.join(output_dir, session_id)
+        
         # Ensure output directory exists
         os.makedirs(output_dir, exist_ok=True)
         logger.info(f"Output directory ensured: {output_dir}")
@@ -575,7 +599,8 @@ def generate_code_graph_from_context(
         
         result = create_code_nodes_with_retry(
             context_dump,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
+            api_key=api_key,
         )
         
         # Create edges from code nodes
@@ -584,7 +609,8 @@ def generate_code_graph_from_context(
         
         edges = create_edges_from_nodes_with_retry(
             result,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
+            api_key=api_key,
         )
         
         # Extract task description from context dump
@@ -592,7 +618,7 @@ def generate_code_graph_from_context(
             progress_callback("extracting_task", "Extracting task description...", 0.9)
         
         try:
-            task_description = extract_task_description(context_dump)
+            task_description = extract_task_description(context_dump, api_key=api_key)
             logger.info(f"Extracted task description: {task_description[:100]}...")
         except Exception as e:
             logger.warning(f"Failed to extract task description, using default: {str(e)}")
@@ -634,7 +660,8 @@ def generate_code_graph_from_context(
             "message": "Graph generation complete. Check the UI.",
             "filename": filename,
             "nodes_count": len(result.nodes),
-            "edges_count": len(edges)
+            "edges_count": len(edges),
+            "session_id": session_id,
         }
         logger.info(
             "Successfully completed generate_code_graph_from_context in %.2fs: %s",
@@ -664,8 +691,20 @@ def generate_code_graph_from_context(
 
 
 if __name__ == "__main__":
+    # Example context dump for testing
     context_dump = """
-dummy
+[Code Chunk 1]
+File: example.py
+Lines: 1-5
+
+def example_function():
+    return "Hello, World!"
+
+[Explanation]
+This is an example function for testing the code graph generation.
+
+[Relationships]
+No relationships.
     """
     
     # Simple progress callback for testing

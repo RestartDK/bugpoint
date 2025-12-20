@@ -96,19 +96,27 @@ def get_most_recent_context_json(contexts_dir: str = "contexts") -> Optional[dic
         return None
 
 
-def get_control_flow_diagram() -> dict:
+def get_control_flow_diagram(session: Optional[str] = None) -> dict:
     """
     Return nodes/edges describing the CFG from the most recent context JSON file.
     
-    Reads the most recent JSON file from the contexts/ folder that matches
-    the timestamp pattern YYYY-MM-DD_HH-MM.json.
+    Reads the most recent JSON file from the contexts/ folder (or contexts/<session>/ if session provided)
+    that matches the timestamp pattern YYYY-MM-DD_HH-MM.json.
     Also extracts task_description from node explanations.
+    
+    Args:
+        session: Optional session ID to scope the read to a session subdirectory
     """
-    graph_data = get_most_recent_context_json()
+    # If session is provided, scope to session subdirectory
+    contexts_dir = "contexts"
+    if session:
+        contexts_dir = os.path.join("contexts", session)
+    
+    graph_data = get_most_recent_context_json(contexts_dir=contexts_dir)
     
     if graph_data is None:
         # Fallback to empty graph if no context file found
-        logger.warning("No context JSON file found, returning empty graph")
+        logger.warning("No context JSON file found for session=%s, returning empty graph", session)
         return {
             "nodes": [],
             "edges": [],

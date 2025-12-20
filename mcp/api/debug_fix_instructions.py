@@ -9,7 +9,6 @@ import logging
 from typing import Callable, Optional
 
 from core.agent import LlmDebugAgent
-from core.dummy_cfg import get_dummy_fix_instructions
 from core.llm_workflow_orchestrator import apply_suggested_fixes_to_source
 
 logger = logging.getLogger(__name__)
@@ -55,15 +54,26 @@ If you need more context from a file, request it before editing.
 
 def send_debugger_response(data: dict,
                            progress_callback: Optional[Callable[[str, str, float], None]] = None,
-                           output_dir: str = "instructions"
+                           output_dir: str = "instructions",
+                           session: Optional[str] = None,
                            ) -> dict:
     """
     Accept debugger feedback payloads (e.g., user-selected fixes) and echo them.
+    
+    Args:
+        data: The debugger feedback payload
+        progress_callback: Optional callback for progress updates
+        output_dir: Base directory for output (default: "instructions")
+        session: Optional session ID to scope output to a session subdirectory
     """
 
     # Starting
     if progress_callback:
         progress_callback("starting", "Starting instructions saving...", 0.0)
+    
+    # If session is provided, scope to session subdirectory
+    if session:
+        output_dir = os.path.join(output_dir, session)
     
     os.makedirs(output_dir, exist_ok=True)
     
@@ -71,12 +81,14 @@ def send_debugger_response(data: dict,
         "task_description", get_task_description()
     )
 
-    instructions = data.get("instructions") or get_dummy_fix_instructions()
+    instructions = data.get("instructions")
+    if not instructions:
+        raise ValueError("No instructions provided in request data")
 
     
     # Generate filename: YYYY-MM-DD_HH-MM.json
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
-    filename = f"{timestamp}.txt"
+    filename = f"{timestamp}.json"
     filepath = os.path.join(output_dir, filename)
 
     # Saving
@@ -109,15 +121,16 @@ def send_debugger_response(data: dict,
     }
 
 
-def get_most_recent_instructions(instructions_dir: str = "instructions") -> str:
+def get_most_recent_instructions(instructions_dir: str = "instructions", session: Optional[str] = None) -> str:
     """
     Read the most recent instruction file from the instructions directory.
     
-    Only considers files matching the timestamp pattern YYYY-MM-DD_HH-MM.txt.
+    Only considers files matching the timestamp pattern YYYY-MM-DD_HH-MM.json.
     Returns the raw file contents as a string.
     
     Args:
-        instructions_dir: Directory containing instruction files (default: "instructions")
+        instructions_dir: Base directory containing instruction files (default: "instructions")
+        session: Optional session ID to scope to a session subdirectory
         
     Returns:
         String containing the file contents, or error message if file cannot be read
@@ -125,6 +138,9 @@ def get_most_recent_instructions(instructions_dir: str = "instructions") -> str:
     Raises:
         Does not raise exceptions - returns error messages as strings instead
     """
+    # If session is provided, scope to session subdirectory
+    if session:
+        instructions_dir = os.path.join(instructions_dir, session)
     logger.info(f"Fetching most recent instructions from {instructions_dir}/ folder")
     
     try:
@@ -138,13 +154,13 @@ def get_most_recent_instructions(instructions_dir: str = "instructions") -> str:
         all_files = os.listdir(instructions_dir)
         logger.info(f"Found {len(all_files)} files in {instructions_dir}/")
         
-        # Filter files matching timestamp pattern YYYY-MM-DD_HH-MM.txt
-        # Pattern: exactly 4 digits, dash, 2 digits, dash, 2 digits, underscore, 2 digits, dash, 2 digits, .txt
-        timestamp_pattern = re.compile(r'^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.txt$')
+        # Filter files matching timestamp pattern YYYY-MM-DD_HH-MM.json
+        # Pattern: exactly 4 digits, dash, 2 digits, dash, 2 digits, underscore, 2 digits, dash, 2 digits, .json
+        timestamp_pattern = re.compile(r'^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.json$')
         timestamped_files = [f for f in all_files if timestamp_pattern.match(f)]
         
         if not timestamped_files:
-            error_msg = f"Error: No instruction files found in {instructions_dir}/ folder. Expected files matching pattern YYYY-MM-DD_HH-MM.txt"
+            error_msg = f"Error: No instruction files found in {instructions_dir}/ folder. Expected files matching pattern YYYY-MM-DD_HH-MM.json"
             logger.warning(error_msg)
             return error_msg
         
@@ -152,9 +168,9 @@ def get_most_recent_instructions(instructions_dir: str = "instructions") -> str:
         
         # Parse timestamps and sort by most recent first
         def parse_timestamp(filename: str) -> datetime:
-            """Extract timestamp from filename (YYYY-MM-DD_HH-MM.txt)"""
+            """Extract timestamp from filename (YYYY-MM-DD_HH-MM.json)"""
             try:
-                timestamp_str = filename.replace('.txt', '')
+                timestamp_str = filename.replace('.json', '')
                 return datetime.strptime(timestamp_str, '%Y-%m-%d_%H-%M')
             except ValueError as e:
                 logger.warning(f"Failed to parse timestamp from filename '{filename}': {e}")

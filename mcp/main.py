@@ -21,12 +21,33 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # Import from core package
-from core import sse_message_handler, submit_code_context
+from core import sse_message_handler
 from core.create_ctrlflow_json import generate_code_graph_from_context
+from core.session_store import set_session_api_key, get_session_api_key
 
 # Import from api package
 from api import get_control_flow_diagram, execute_test_cases, send_debugger_response
 from api.debug_fix_instructions import get_most_recent_instructions
+
+
+def get_session_api_key_from_store(session_id: str | None) -> str | None:
+    """
+    Retrieve API key from session store.
+    
+    Returns the resolved API key or None if not found.
+    """
+    if not session_id:
+        return None
+        
+    try:
+        api_key = get_session_api_key(session_id)
+        if api_key:
+            logger.info(f"Retrieved API key for session {session_id} from session store")
+            return api_key
+    except ValueError:
+        logger.debug(f"No API key found in session store for {session_id}")
+    
+    return None
 
 # Initialize the MCP server (for stdio mode)
 mcp = FastMCP("Debug Context MCP Server")
@@ -34,7 +55,7 @@ mcp = FastMCP("Debug Context MCP Server")
 
 # Register MCP tool
 @mcp.tool()
-def submit_code_context_mcp(text: str) -> str:
+def submit_code_context_mcp(text: str, session_id: str | None = None, api_key: str | None = None) -> str:
     """
     Submit potential bug areas from codebase analysis. REQUIRES MULTIPLE CODE CHUNKS in sequence, each with ACTUAL CODE BLOCKS (5-10 lines), not English descriptions.
 
@@ -123,22 +144,53 @@ def submit_code_context_mcp(text: str) -> str:
                 continue
             result.append(item * 2)
         return result
+    
+    Args:
+        text: The code context dump with multiple code chunks
+        session_id: Optional Session ID (will be auto-generated if not provided)
+        api_key: Optional LLM API key (can also be provided via X-BugPoint-LLM-API-Key header)
     """
     context_size = len(text or "")
+    
+    # Auto-generate session_id if not provided
+    if not session_id:
+        session_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:8]
+    
     logger.info(
-        "Graph generation request received (chars=%d). Running synchronously.",
+        "Graph generation request received (chars=%d, session_id=%s). Running synchronously.",
         context_size,
+        session_id,
     )
+    
+    # Resolve API key: arg > session store (no env fallback)
+    resolved_api_key = api_key
+    if not resolved_api_key and session_id:
+        resolved_api_key = get_session_api_key_from_store(session_id)
+    
+    # Store API key in session store if we have both session_id and api_key
+    if session_id and api_key:
+        set_session_api_key(session_id, api_key)
+
+    # Require API key - throw error if not provided
+    if not resolved_api_key:
+        error_msg = "API key is required. Provide via api_key parameter or session_id with stored API key."
+        logger.error(f"submit_code_context_mcp failed: {error_msg}")
+        return f"❌ Error: {error_msg}"
 
     try:
-        result = generate_code_graph_from_context(text)
+        result = generate_code_graph_from_context(
+            text,
+            session_id=session_id,
+            api_key=resolved_api_key,
+        )
 
         logger.info(
-            "Graph generation complete: status=%s filename=%s nodes=%s edges=%s",
+            "Graph generation complete: status=%s filename=%s nodes=%s edges=%s session_id=%s",
             result.get("status"),
             result.get("filename"),
             result.get("nodes_count"),
             result.get("edges_count"),
+            session_id,
         )
 
         # Format user-friendly response with frontend link
@@ -147,9 +199,14 @@ def submit_code_context_mcp(text: str) -> str:
             edges_count = result.get("edges_count", 0)
             filename = result.get("filename", "unknown")
             
-            frontend_base_url = os.getenv("BUGPOINT_UI_URL") or ""
+            frontend_base_url = os.getenv("BUGPOINT_UI_URL") or "http://localhost:5173"
+            
+            # Build UI link with session parameter
+            ui_link = f"{frontend_base_url}?session={session_id}"
 
             response_message = f"""✅ Control flow graph generation completed successfully!
+
+**Session ID: {session_id}**
 
 **Graph Summary:**
 - Nodes: {nodes_count}
@@ -157,7 +214,7 @@ def submit_code_context_mcp(text: str) -> str:
 - Saved to: {filename}
 
 🔗 **View the control flow diagram in the UI:**
-{"[Open Debugger UI](" + frontend_base_url + ")" if frontend_base_url else "Open your configured debugger UI in the browser to view the control flow diagram."}
+[Open Debugger UI]({ui_link})
 
 **Important:** This tool has kicked off a long-running workflow. The control flow graph is now being processed and will be available in the frontend UI. 
 
@@ -165,7 +222,8 @@ def submit_code_context_mcp(text: str) -> str:
 1. Click the link above to navigate to the debugger UI
 2. The UI will display the control flow diagram with code nodes and their relationships
 3. You can interact with the diagram and trigger test execution from the UI
-4. Wait for user interaction before proceeding with any additional tool calls
+4. **When calling `fetch_instructions_from_debugger`, you MUST pass the session_id: `{session_id}`**
+5. Wait for user interaction before proceeding with any additional tool calls
 
 **Note:** Do not immediately call the next tool (fetch_instructions_from_debugger). End this session and wait for the user to interact with the UI. The next tool call should only happen after enough time has passed for the long-running workflow to complete and the user has had a chance to review the results."""
         else:
@@ -180,8 +238,9 @@ The graph generation failed. Please check the error message above and try again.
     except Exception as e:
         error_msg = f"Error generating graph: {str(e)}"
         logger.error(
-            "Graph generation worker failed (chars=%d): %s",
+            "Graph generation worker failed (chars=%d, session_id=%s): %s",
             context_size,
+            session_id,
             error_msg,
             exc_info=True,
         )
@@ -193,25 +252,30 @@ An exception occurred during graph generation. Please check the error details an
 
 # Register second MCP tool
 @mcp.tool()
-def fetch_instructions_from_debugger() -> str:
+def fetch_instructions_from_debugger(session_id: str) -> str:
     """
     Fetch debugger fix instructions that have been generated by the debugging pipeline.
 
-    This tool reads the file with the most recent timestamp from the instructions/ folder
-    and returns the string contents of that text file to the coding agent.
+    This tool reads the instruction file associated with the specified session_id.
+    Instructions are generated after tests have been executed in the debugger UI.
     
-    Files are named with the pattern YYYY-MM-DD_HH-MM.txt (e.g., "2025-11-23_14-30.txt").
-    The tool automatically finds the most recent file by timestamp and returns its complete
-    text contents as a string.
-
+    Args:
+        session_id: The session ID returned by submit_code_context_mcp. **This parameter is REQUIRED.**
+        
     Returns:
         str: The complete text contents of the most recent instruction file, or an error message
              if no file is found or cannot be read.
     """
-    logger.info("Fetching debugger instructions")
+    if not session_id:
+        return """❌ Error: session_id is required.
+
+Please provide the session_id that was returned by submit_code_context_mcp.
+The session_id should look like: 20251220_115123_a3b4c5d6"""
+
+    logger.info("Fetching debugger instructions for session_id=%s", session_id)
     try:
-        instructions = get_most_recent_instructions()
-        logger.info(f"Retrieved instructions (length: {len(instructions)} chars)")
+        instructions = get_most_recent_instructions(session=session_id)
+        logger.info(f"Retrieved instructions for session_id={session_id} (length: {len(instructions)} chars)")
         return instructions
     except Exception as e:
         error_msg = f"Error fetching instructions: {str(e)}"
@@ -272,17 +336,21 @@ async def health():
 
 
 @app.get("/get_control_flow_diagram")
-def get_control_flow_diagram_endpoint():
+def get_control_flow_diagram_endpoint(session: str | None = None):
     """Return the latest control-flow graph snapshot.
 
-    Reads the most recent JSON file from the contexts/ folder that matches
-    the timestamp pattern YYYY-MM-DD_HH-MM.json.
+    Reads the most recent JSON file from the contexts/ folder (or contexts/<session>/)
+    that matches the timestamp pattern YYYY-MM-DD_HH-MM.json.
     The response matches the frontend's Node<CfgNodeData>/Edge types.
+    
+    Query params:
+        session: Optional session ID to scope the read to a session subdirectory
     """
-    logger.info("GET /get_control_flow_diagram - Reading CFG from most recent context JSON")
-    diagram = get_control_flow_diagram()
+    logger.info("GET /get_control_flow_diagram - Reading CFG for session=%s", session)
+    diagram = get_control_flow_diagram(session=session)
     logger.info(
-        "GET /get_control_flow_diagram - nodes=%d edges=%d",
+        "GET /get_control_flow_diagram - session=%s nodes=%d edges=%d",
+        session,
         len(diagram.get("nodes", [])),
         len(diagram.get("edges", [])),
     )
@@ -290,22 +358,39 @@ def get_control_flow_diagram_endpoint():
 
 
 @app.post("/execute_test_cases")
-async def execute_test_cases_endpoint(request: Request):
-    """Execute test cases."""
+async def execute_test_cases_endpoint(request: Request, session: str | None = None):
+    """Execute test cases.
+    
+    Query params:
+        session: Optional session ID to scope instructions output to a session subdirectory
+    """
     try:
         data = await request.json()
-        logger.info(f"POST /execute_test_cases - Received: {data}")
+        logger.info(f"POST /execute_test_cases - session={session} Received: {data}")
+        
+        # Extract API key from session store or header (no env fallback)
+        api_key = None
+        if session:
+            api_key = get_session_api_key_from_store(session)
+        
+        # Also check header
+        if not api_key:
+            api_key = request.headers.get("X-BugPoint-LLM-API-Key")
+        
+        if not api_key:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "API key required. Provide via session or X-BugPoint-LLM-API-Key header"}
+            )
+            
         # Run the synchronous function in a thread pool to avoid event loop conflicts
         # This prevents issues if execute_test_cases() or its dependencies use asyncio.run()
-        result = await asyncio.to_thread(execute_test_cases, data)
-        logger.info(f"POST /execute_test_cases - Response: {result}")
+        result = await asyncio.to_thread(execute_test_cases, data, api_key=api_key)
+        logger.info(f"POST /execute_test_cases - session={session} Response: {result}")
         
         # Save lessons learned and instructions to local storage
         try:
             # Extract final_analysis and build instruction content
-            final_analysis = result.get("final_analysis", "")
-            task_description = data.get("task_description", "Test execution results")
-            
             # Only get relevant keys: analysis, attempts, final_analysis, and dump them as strings
             analysis_str = str(result.get("analysis"))
             attempts_str = str(result.get("attempts"))
@@ -318,43 +403,51 @@ async def execute_test_cases_endpoint(request: Request):
             instruction_content += f"Attempts:\n{attempts_str}\n"
             instruction_content += f"Final Analysis:\n{final_analysis_str if final_analysis_str else 'No final analysis available.'}\n"
 
-            # Ensure instructions directory exists
+            # Ensure instructions directory exists (scoped by session if provided)
             output_dir = "instructions"
+            if session:
+                output_dir = os.path.join(output_dir, session)
             os.makedirs(output_dir, exist_ok=True)
             
-            # Generate filename with timestamp: YY-MM-DD_HH-MM.txt
-            timestamp = datetime.now().strftime("%y-%m-%d_%H-%M")
-            filename = f"{timestamp}.txt"
+            # Generate filename with timestamp: YYYY-MM-DD_HH-MM.json
+            timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+            filename = f"{timestamp}.json"
             filepath = os.path.join(output_dir, filename)
 
             # Write instruction file
             with open(filepath, 'w', encoding='utf-8') as f:
                 f.write(instruction_content)
 
-            logger.info(f"POST /execute_test_cases - Saved instructions to {filepath}")
+            logger.info(f"POST /execute_test_cases - session={session} Saved instructions to {filepath}")
         except Exception as e:
-            logger.error(f"POST /execute_test_cases - Failed to save instructions: {str(e)}")
+            logger.error(f"POST /execute_test_cases - session={session} Failed to save instructions: {str(e)}")
         
         # Return the result regardless of whether instruction saving succeeded
         return result
     except Exception as e:
-        logger.error(f"POST /execute_test_cases - Error: {str(e)}")
+        logger.error(f"POST /execute_test_cases - session={session} Error: {str(e)}")
         return {"error": str(e)}
 
 
 @app.post("/send_debugger_response")
-async def send_debugger_response_endpoint(request: Request):
-    """Send debugger response."""
+async def send_debugger_response_endpoint(request: Request, session: str | None = None):
+    """Send debugger response.
+    
+    Query params:
+        session: Optional session ID to scope instructions output to a session subdirectory
+    """
     try:
         data = await request.json()
-        logger.info(f"POST /send_debugger_response - Received: {data}")
+        logger.info(f"POST /send_debugger_response - session={session} Received: {data}")
+        
+        # Note: send_debugger_response doesn't currently use LLM calls, so no API key needed
         # Run the synchronous function in a thread pool to avoid event loop conflicts
         # This prevents issues if send_debugger_response() uses any blocking operations
-        result = await asyncio.to_thread(send_debugger_response, data)
-        logger.info(f"POST /send_debugger_response - Response: {result}")
+        result = await asyncio.to_thread(send_debugger_response, data, None, "instructions", session)
+        logger.info(f"POST /send_debugger_response - session={session} Response: {result}")
         return result
     except Exception as e:
-        logger.error(f"POST /send_debugger_response - Error: {str(e)}")
+        logger.error(f"POST /send_debugger_response - session={session} Error: {str(e)}")
         return {"error": str(e)}
 
 
