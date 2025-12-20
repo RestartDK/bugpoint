@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useMemo } from 'react';
 import type { Edge, Node } from '@xyflow/react';
 import { LeftPanel } from './components/LeftPanel';
 import { CfgCanvas } from './components/CfgCanvas';
+import { SetupScreen } from './components/SetupScreen';
 import {
   executeTestCases,
   fetchControlFlow,
@@ -26,7 +27,28 @@ import {
 import type { ImperativePanelHandle } from 'react-resizable-panels';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
+/**
+ * Get the session ID from the URL query parameters.
+ * Returns null if no session parameter is present.
+ */
+function getSessionFromUrl(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('session');
+}
+
 function App() {
+  // Check for session parameter in URL
+  const session = useMemo(() => getSessionFromUrl(), []);
+  
+  // If no session parameter, show setup screen
+  if (!session) {
+    return <SetupScreen />;
+  }
+  
+  return <DebuggerApp session={session} />;
+}
+
+function DebuggerApp({ session }: { session: string }) {
   const [steps, setSteps] = useState<RuntimeStep[]>([]);
   const [problems, setProblems] = useState<Problem[]>([]);
   const [nodes, setNodes] = useState<Node<CfgNodeData>[]>([]);
@@ -173,13 +195,17 @@ function App() {
         task_description,
         blocksCount: blocks.length,
         sourcesCount: sources.length,
+        session,
       });
       
-      const payload = await executeTestCases({
-        task_description,
-        blocks,
-        sources,
-      });
+      const payload = await executeTestCases(
+        {
+          task_description,
+          blocks,
+          sources,
+        },
+        session,
+      );
       handleAnalysisSuccess(payload);
     } catch (error) {
       const message =
@@ -195,12 +221,12 @@ function App() {
   useEffect(() => {
     let cancelled = false;
 
-    const loadControlFlow = async () => {
+      const loadControlFlow = async () => {
       setCfgLoading(true);
       setCfgError(null);
       try {
-        console.log('[App] Loading control flow diagram...');
-        const diagram = await fetchControlFlow();
+        console.log('[App] Loading control flow diagram for session:', session);
+        const diagram = await fetchControlFlow(session);
         console.log('[App] Control flow diagram loaded:', diagram);
         if (cancelled) return;
         
