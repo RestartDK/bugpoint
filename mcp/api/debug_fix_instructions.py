@@ -9,7 +9,6 @@ import logging
 from typing import Callable, Optional
 
 from core.agent import LlmDebugAgent
-from core.dummy_cfg import get_dummy_fix_instructions
 from core.llm_workflow_orchestrator import apply_suggested_fixes_to_source
 
 logger = logging.getLogger(__name__)
@@ -82,7 +81,9 @@ def send_debugger_response(data: dict,
         "task_description", get_task_description()
     )
 
-    instructions = data.get("instructions") or get_dummy_fix_instructions()
+    instructions = data.get("instructions")
+    if not instructions:
+        raise ValueError("No instructions provided in request data")
 
     
     # Generate filename: YYYY-MM-DD_HH-MM.json

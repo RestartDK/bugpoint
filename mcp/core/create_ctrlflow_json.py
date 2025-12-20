@@ -691,8 +691,20 @@ def generate_code_graph_from_context(
 
 
 if __name__ == "__main__":
+    # Example context dump for testing
     context_dump = """
-dummy
+[Code Chunk 1]
+File: example.py
+Lines: 1-5
+
+def example_function():
+    return "Hello, World!"
+
+[Explanation]
+This is an example function for testing the code graph generation.
+
+[Relationships]
+No relationships.
     """
     
     # Simple progress callback for testing

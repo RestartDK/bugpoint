@@ -17,7 +17,6 @@ from .debug_analysis_llm import (
     RuntimeStateSnapshot,
 )
 from .debug_types import BasicBlock, ExecutionAttempt, TestExecutionResult
-from .dummy_cfg import get_dummy_blocks, get_dummy_sources
 from .mcp_tools import build_runner_payload, run_with_block_tracing_subprocess
 from .source_enhancement_llm import EnhancedSource
 from .test_generation_llm import GeneratedTestCase, GeneratedTestSuite
@@ -196,7 +195,7 @@ def apply_suggested_fixes_to_source(
 
     The function expects `instructions` to contain one or more "[Code Chunk]"
     sections with a `File: <path>` line, a `Changed:` block and a `To:` block
-    describing the replacement. Example (see `core.dummy_cfg.get_dummy_fix_instructions`):
+    describing the replacement. Example:
 
         [Code Chunk]
         File: mcp/main.py
@@ -302,7 +301,9 @@ def run_generated_test_through_tracer_and_analyze(
         
         # Generate instruction file
         print(f"[orchestrator] All {len(test_results)} tests completed, generating instruction file...", file=sys.stderr)
-        original_sources = list(sources) if sources is not None else get_dummy_sources()
+        if sources is None:
+            raise ValueError("sources is required for execute_all_tests mode")
+        original_sources = list(sources)
         instruction_filepath = generate_instruction_file_from_test_results(
             agent=agent,
             test_results=test_results,
@@ -324,11 +325,9 @@ def run_generated_test_through_tracer_and_analyze(
     # Use cumulative_sources if provided (for cumulative repair), otherwise use sources
     source_entries = list(cumulative_sources) if cumulative_sources else (list(sources) if sources is not None else None)
     if source_entries is None:
-        print("[orchestrator] WARNING: sources is None, falling back to DUMMY sources", file=sys.stderr)
-        source_entries = get_dummy_sources()
-    else:
-        source_type = "cumulative" if cumulative_sources else "original"
-        print(f"[orchestrator] Received {len(source_entries)} {source_type} source files", file=sys.stderr)
+        raise ValueError("sources is required for run_generated_test_through_tracer_and_analyze")
+    source_type = "cumulative" if cumulative_sources else "original"
+    print(f"[orchestrator] Received {len(source_entries)} {source_type} source files", file=sys.stderr)
 
     if not source_entries:
         raise ValueError("No source files provided for test generation.")
@@ -376,10 +375,8 @@ def run_generated_test_through_tracer_and_analyze(
     
     block_entries = list(blocks) if blocks is not None else None
     if block_entries is None:
-        print("[orchestrator] WARNING: blocks is None, falling back to DUMMY blocks", file=sys.stderr)
-        block_entries = get_dummy_blocks()
-    else:
-        print(f"[orchestrator] Received {len(block_entries)} blocks", file=sys.stderr)
+        raise ValueError("blocks is required for run_generated_test_through_tracer_and_analyze")
+    print(f"[orchestrator] Received {len(block_entries)} blocks", file=sys.stderr)
     
     # OLD EXECUTION SYSTEM (COMMENTED OUT)
     # Helper function to execute with enhanced sources
@@ -756,7 +753,9 @@ def run_generated_test_through_tracer_and_analyze(
     # Always generate instruction file (even for single test runs)
     print(f"[orchestrator] Generating instruction file for single test run...", file=sys.stderr)
     try:
-        original_sources = list(source_entries) if source_entries else get_dummy_sources()
+        if not source_entries:
+            raise ValueError("source_entries is required for instruction file generation")
+        original_sources = list(source_entries)
         instruction_filepath = generate_instruction_file_from_test_results(
             agent=agent,
             test_results=[result],  # Single test result
@@ -795,8 +794,7 @@ def run_all_tests_through_tracer_and_analyze(
     
     source_entries = list(sources) if sources is not None else None
     if source_entries is None:
-        print("[orchestrator] WARNING: sources is None, falling back to DUMMY sources", file=sys.stderr)
-        source_entries = get_dummy_sources()
+        raise ValueError("sources is required for run_all_tests_through_tracer_and_analyze")
     
     if not source_entries:
         raise ValueError("No source files provided for test generation.")
