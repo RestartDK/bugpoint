@@ -4,6 +4,7 @@ Subprocess execution system for running LLM-generated Python code chunks.
 from __future__ import annotations
 
 import inspect
+import os
 import subprocess
 import sys
 import time
@@ -238,13 +239,14 @@ def execute_subprocess_command(
         SubprocessExecutionResult with stdout, stderr, returncode, etc.
     """
     print(f"[subprocess_executor] Executing command (timeout={timeout}s)...", file=sys.stderr)
-    print(f"[subprocess_executor] Command preview: {command[:200]}...", file=sys.stderr)
     
     start_time = time.time()
     
     try:
         process = subprocess.run(
-            [sys.executable, "-c", command],
+            [os.environ["WASI_PYTHON"], "-"],
+            input=command,
+            env={},
             capture_output=True,
             text=True,
             timeout=timeout,

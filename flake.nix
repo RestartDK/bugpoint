@@ -112,6 +112,7 @@
 
         mcp = pkgs.writeShellApplication {
           name = "mcp";
+          passthru.requiresWasiPython = true;
           text = ''
             # Keep imports independent of the writable working directory.
             export PYTHONPATH="${mcpSource}:${mcpPackages}"
