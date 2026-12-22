@@ -4,6 +4,7 @@ MCP tool functions for the debug context server.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from typing import Dict, List, Optional
@@ -93,9 +94,9 @@ def run_with_block_tracing_subprocess(
     encoded = json.dumps(payload)
     print(f"[mcp_tools] Subprocess payload size: {len(encoded)} bytes", file=sys.stderr)
     
-    print(f"[mcp_tools] Executing subprocess: {sys.executable} -m {RUNNER_MODULE}", file=sys.stderr)
     process = subprocess.run(
-        [sys.executable, "-m", RUNNER_MODULE],
+        [os.environ["WASI_PYTHON"], "-m", RUNNER_MODULE],
+        env={},
         input=encoded,
         capture_output=True,
         text=True,
