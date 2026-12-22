@@ -2,29 +2,17 @@
   description = "BugPoint web client and MCP service";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/ff8c1669a92f2e940794464130164ea73ed8c9a6";
+  inputs.bun2nix.url = "github:nix-community/bun2nix/0f2a1f0b6f42cebe3b149bf62d38754c5e0e9729";
+  inputs.bun2nix.inputs.nixpkgs.follows = "nixpkgs";
 
   outputs =
-    { nixpkgs, ... }:
+    { nixpkgs, bun2nix, ... }:
     let
       pkgs = nixpkgs.legacyPackages.x86_64-linux;
       inherit (pkgs) lib;
       python = pkgs.python312;
 
-      clientModules =
-        pkgs.runCommand "bugpoint-client-modules"
-          {
-            nativeBuildInputs = [ pkgs.bun ];
-            outputHashMode = "recursive";
-            outputHash = "sha256-3WO1eBruZXHJOV6MFvTZt8gS/PFIA0QU8TlT5L+8KPY=";
-            dontFixup = true;
-          }
-          ''
-            export HOME="$TMPDIR"
-            cp ${./client/package.json} package.json
-            cp ${./client/bun.lock} bun.lock
-            bun install --frozen-lockfile --ignore-scripts
-            mv node_modules "$out"
-          '';
+      b2n = bun2nix.packages.x86_64-linux.default;
 
       wheels =
         pkgs.runCommand "bugpoint-mcp-wheels"
@@ -78,6 +66,8 @@
       formatter.x86_64-linux = pkgs.nixfmt-tree;
 
       packages.x86_64-linux = {
+        bun2nix = b2n;
+
         client = pkgs.stdenvNoCC.mkDerivation {
           name = "bugpoint-client";
           src = lib.fileset.toSource {
@@ -85,6 +75,7 @@
             fileset = lib.fileset.unions [
               ./client/index.html
               ./client/package.json
+              ./client/bun.lock
               ./client/public
               ./client/src
               ./client/tsconfig.json
@@ -93,14 +84,18 @@
               ./client/vite.config.ts
             ];
           };
-          nativeBuildInputs = [ pkgs.nodejs ];
+          nativeBuildInputs = [ b2n.hook ];
+          bunDeps = b2n.fetchBunDeps { bunNix = ./client/bun.nix; };
+          dontRunLifecycleScripts = true;
+          bunInstallFlags = [
+            "--offline"
+            "--frozen-lockfile"
+            "--backend=copyfile"
+          ];
           VITE_API_BASE_URL = "https://api.bugpoint.danielkumlin.com";
           buildPhase = ''
             runHook preBuild
-            cp -R ${clientModules} node_modules
-            chmod -R u+w node_modules
-            patchShebangs --build node_modules
-            npm run build
+            bun --bun run build
             runHook postBuild
           '';
           installPhase = ''
