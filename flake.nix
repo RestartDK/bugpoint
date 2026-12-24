@@ -44,6 +44,16 @@
         ];
       };
 
+      # Namespace package: core/__init__.py imports the HTTP server and its dependencies.
+      wasiModules = lib.fileset.toSource {
+        root = ./mcp;
+        fileset = lib.fileset.unions [
+          ./mcp/core/block_trace_runner.py
+          ./mcp/core/debug_types.py
+          ./mcp/core/runtime_tracer.py
+        ];
+      };
+
       mcpPackages =
         pkgs.runCommand "bugpoint-mcp-packages"
           {
@@ -64,6 +74,16 @@
     in
     {
       formatter.x86_64-linux = pkgs.nixfmt-tree;
+
+      checks.x86_64-linux.trace = pkgs.runCommand "bugpoint-trace" { } ''
+        export PYTHONPATH=${wasiModules}
+        ${python.interpreter} -B -P -S -m core.block_trace_runner < ${./mcp/tests/trace.json} > result
+        ${lib.getExe pkgs.jq} -e '
+          .ok and .summary.sources_loaded == 2 and
+          .trace[0].block_id == "return" and .trace[0].locals.value == 42
+        ' result
+        touch "$out"
+      '';
 
       packages.x86_64-linux = {
         bun2nix = b2n;
@@ -107,7 +127,10 @@
 
         mcp = pkgs.writeShellApplication {
           name = "mcp";
-          passthru.requiresWasiPython = true;
+          passthru = {
+            requiresWasiPython = true;
+            inherit wasiModules;
+          };
           text = ''
             # Keep imports independent of the writable working directory.
             export PYTHONPATH="${mcpSource}:${mcpPackages}"
