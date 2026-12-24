@@ -1,0 +1,10 @@
+{
+  "sources": [
+    {"file_path": "helpers/math.py", "code": "def twice(n):\n    return n * 2"},
+    {"file_path": "main.py", "code": "from helpers.math import twice\ndef calculate(n):\n    value = twice(n)\n    return value"}
+  ],
+  "blocks": [
+    {"block_id": "return", "file_path": "main.py", "start_line": 3, "end_line": 4}
+  ],
+  "tests": "assert calculate(21) == 42"
+}
